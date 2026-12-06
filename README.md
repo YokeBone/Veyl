@@ -105,5 +105,9 @@ Kendi ev internetini ve kendi IP adresini kullandığı için:
 
 ---
 
+## Disclaimer / Sorumluluk Reddi
+- **EN:** Veyl is an independent, open-source networking tool developed for educational and connectivity purposes. It is not affiliated with, endorsed by, or associated with Discord, Google, Mozilla, Cloudflare, or any third-party vendor. Users are responsible for complying with their local laws and terms of service.
+- **TR:** Veyl, bağlantı ve eğitim amaçlı geliştirilmiş bağımsız, açık kaynaklı bir ağ aracıdır. Discord, Google, Mozilla, Cloudflare veya başka herhangi bir üçüncü taraf marka/kurumla resmi bir bağlantısı yoktur. Kullanım sorumluluğu kullanıcıya aittir.
+
 ## License / Lisans
 Released under the [MIT License](LICENSE).
