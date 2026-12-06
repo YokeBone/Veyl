@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/YokeBone/Veyl/releases/latest">
-    <img src="https://img.shields.io/badge/Download-Veyl.exe%20(v2.1.1)-22C55E?style=for-the-badge&logo=windows" alt="Download Latest Release" />
+    <img src="https://img.shields.io/badge/Download-Veyl.exe%20(v2.2.0)-22C55E?style=for-the-badge&logo=windows" alt="Download Latest Release" />
   </a>
   <img src="https://img.shields.io/badge/License-MIT-6366F1?style=for-the-badge" alt="MIT License" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0EA5E9?style=for-the-badge" alt="Windows 10/11" />

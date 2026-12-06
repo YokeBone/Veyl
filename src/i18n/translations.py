@@ -74,6 +74,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Sol alttaki kırmızı buton, Veyl'in yaptığı tüm ayarlamaları tek tıkla geri alır ve temizler."
         ),
         "help_close": "Anladım",
+        "update_available": "Yeni sürüm mevcut: {version}",
+        "btn_download_update": "İndir",
     },
     "en": {
         "app_title": "Veyl",
@@ -135,6 +137,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "The red button at the bottom-left removes every change made by Veyl in one click."
         ),
         "help_close": "Got it",
+        "update_available": "New version available: {version}",
+        "btn_download_update": "Download",
     },
     "zh": {
         "app_title": "Veyl",
@@ -195,6 +199,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "左下角红色按钮可一键清除 Veyl 所做的全部更改。"
         ),
         "help_close": "明白了",
+        "update_available": "发现新版本：{version}",
+        "btn_download_update": "下载",
     },
     "es": {
         "app_title": "Veyl",
@@ -256,6 +262,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "El botón rojo inferior izquierdo elimina todos los cambios hechos por Veyl con un clic."
         ),
         "help_close": "Entendido",
+        "update_available": "Nueva versión disponible: {version}",
+        "btn_download_update": "Descargar",
     },
     "hi": {
         "app_title": "Veyl",
@@ -316,6 +324,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "नीचे बाईं ओर का लाल बटन एक क्लिक में सभी बदलाव हटा देता है।"
         ),
         "help_close": "समझ गया",
+        "update_available": "नया संस्करण उपलब्ध है: {version}",
+        "btn_download_update": "डाउनलोड",
     },
     "ar": {
         "app_title": "Veyl",
@@ -376,6 +386,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "الزر الأحمر أسفل اليسار يزيل جميع التعديلات بضغطة واحدة."
         ),
         "help_close": "حسناً",
+        "update_available": "يتوفر إصدار جديد: {version}",
+        "btn_download_update": "تنزيل",
     },
     "pt": {
         "app_title": "Veyl",
@@ -437,6 +449,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "O botão vermelho no canto inferior esquerdo remove todas as alterações em um clique."
         ),
         "help_close": "Entendi",
+        "update_available": "Nova versão disponível: {version}",
+        "btn_download_update": "Baixar",
     },
     "ru": {
         "app_title": "Veyl",
@@ -498,6 +512,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Красная кнопка слева внизу одним нажатием отменяет все изменения Veyl."
         ),
         "help_close": "Понятно",
+        "update_available": "Доступна новая версия: {version}",
+        "btn_download_update": "Скачать",
     },
     "de": {
         "app_title": "Veyl",
@@ -559,6 +575,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Der rote Button unten links entfernt alle Änderungen von Veyl mit einem Klick."
         ),
         "help_close": "Verstanden",
+        "update_available": "Neue Version verfügbar: {version}",
+        "btn_download_update": "Herunterladen",
     },
     "fr": {
         "app_title": "Veyl",
@@ -620,6 +638,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Le bouton rouge en bas à gauche annule toutes les modifications en un clic."
         ),
         "help_close": "Compris",
+        "update_available": "Nouvelle version disponible : {version}",
+        "btn_download_update": "Télécharger",
     },
 }
 

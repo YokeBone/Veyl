@@ -11,6 +11,7 @@ from src.core.unified_proxy import (
     is_allowed_relay_host,
     is_blocked_destination_ip,
 )
+from src.core.update_checker import is_newer_version, is_safe_release_url, parse_version
 from src.core.win_system import create_desktop_shortcut, recover_stale_proxy
 
 
@@ -78,6 +79,18 @@ class TestVeylSecurity(unittest.TestCase):
              patch("src.core.win_system.reset_system_proxy") as mock_reset:
             self.assertFalse(recover_stale_proxy())
             mock_reset.assert_not_called()
+
+    def test_update_checker_semver_and_url_validation(self):
+        self.assertEqual(parse_version("v2.2.0"), (2, 2, 0))
+        self.assertEqual(parse_version("2.1"), (2, 1, 0))
+        self.assertTrue(is_newer_version("v2.2.0", "v2.2.1"))
+        self.assertTrue(is_newer_version("v2.2.0", "v2.3.0"))
+        self.assertTrue(is_newer_version("v2.2.0", "v3.0.0"))
+        self.assertFalse(is_newer_version("v2.2.0", "v2.2.0"))
+        self.assertFalse(is_newer_version("v2.2.0", "v2.1.9"))
+        self.assertTrue(is_safe_release_url("https://github.com/YokeBone/Veyl/releases/tag/v2.3.0"))
+        self.assertFalse(is_safe_release_url("https://evil.example.com/Veyl.exe"))
+        self.assertFalse(is_safe_release_url("javascript:alert(1)"))
 
     def test_live_proxy_blocks_dl_ssrf_with_403(self):
         stop = threading.Event()

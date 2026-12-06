@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
@@ -19,6 +20,7 @@ from ..adapters.launcher import (
 )
 from ..core.doh_resolver import DoHResolver
 from ..core.unified_proxy import UnifiedZeroVPNProxy, probe_best_strategy
+from ..core.update_checker import UpdateInfo, check_for_update
 from ..core.win_system import (
     clean_all_discord_endpoints,
     create_desktop_shortcut,
@@ -40,7 +42,7 @@ from ..storage.config import (
 )
 from .animated_switch import AnimatedToggleSwitch
 
-APP_VERSION = "v2.1.1"
+APP_VERSION = "v2.2.0"
 
 BG = "#0B0F1A"
 SIDEBAR = "#111626"
@@ -84,6 +86,8 @@ class AppZeroVPNWindow:
         self._running_map: dict[str, bool] = {}
         self._running_lock = threading.Lock()
         self._lang_buttons: dict[str, ctk.CTkButton] = {}
+        self._update_info: UpdateInfo | None = None
+        self._update_queue: queue.Queue[UpdateInfo] = queue.Queue()
 
         self.root = ctk.CTk()
         self.root.geometry("920x650")
@@ -94,6 +98,7 @@ class AppZeroVPNWindow:
         self._build_ui()
         self._start_proxy_engine()
         self._start_process_watcher()
+        self._start_update_check()
         self.apply_language()
         self._switch_view("apps")
 
@@ -237,11 +242,57 @@ class AppZeroVPNWindow:
         self.main_area = ctk.CTkFrame(self.root, fg_color=BG, corner_radius=0)
         self.main_area.grid(row=0, column=1, sticky="nsew", padx=24, pady=20)
         self.main_area.grid_columnconfigure(0, weight=1)
-        self.main_area.grid_rowconfigure(1, weight=1)
+        self.main_area.grid_rowconfigure(2, weight=1)
 
         # Page Header (Clean title + circular '?' Help button)
         top_hdr = ctk.CTkFrame(self.main_area, fg_color="transparent")
-        top_hdr.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        top_hdr.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+
+        # Hidden Update Banner (row 1 — shown smoothly only when a newer GitHub release exists)
+        self.update_banner = ctk.CTkFrame(
+            self.main_area,
+            fg_color="#1D264A",
+            border_width=1,
+            border_color=ACCENT,
+            corner_radius=12,
+        )
+        ub_inner = ctk.CTkFrame(self.update_banner, fg_color="transparent")
+        ub_inner.pack(fill="x", padx=14, pady=9)
+
+        self.lbl_update_msg = ctk.CTkLabel(
+            ub_inner,
+            text="",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            text_color=TEXT,
+            anchor="w",
+        )
+        self.lbl_update_msg.pack(side="left", fill="x", expand=True)
+
+        self.btn_update_download = ctk.CTkButton(
+            ub_inner,
+            text="",
+            width=96,
+            height=28,
+            corner_radius=8,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            fg_color=GREEN,
+            hover_color=GREEN_HOVER,
+            command=self._on_open_update_url,
+        )
+        self.btn_update_download.pack(side="left", padx=(8, 6))
+
+        ctk.CTkButton(
+            ub_inner,
+            text="✕",
+            width=28,
+            height=28,
+            corner_radius=8,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            fg_color="transparent",
+            hover_color=SLATE_BTN,
+            text_color=MUTED,
+            command=self._dismiss_update_banner,
+        ).pack(side="left")
 
         self.lbl_page_title = ctk.CTkLabel(
             top_hdr,
@@ -491,7 +542,7 @@ class AppZeroVPNWindow:
         self.active_view = view_key
         for k, f in self.views.items():
             if k == view_key:
-                f.grid(row=1, column=0, sticky="nsew")
+                f.grid(row=2, column=0, sticky="nsew")
             else:
                 f.grid_forget()
 
@@ -566,11 +617,49 @@ class AppZeroVPNWindow:
 
         threading.Thread(target=_watch, daemon=True).start()
 
+    def _start_update_check(self):
+        def _check():
+            time.sleep(1.5)
+            if self._stop_event.is_set():
+                return
+            info = check_for_update(APP_VERSION)
+            if info is not None:
+                self._update_queue.put(info)
+
+        threading.Thread(target=_check, daemon=True).start()
+
+    def _show_update_banner(self, info: UpdateInfo):
+        self._update_info = info
+        self._refresh_update_banner_text()
+        self.update_banner.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+
+    def _refresh_update_banner_text(self):
+        if self._update_info is not None:
+            self.lbl_update_msg.configure(
+                text=tr(self.lang, "update_available", version=self._update_info.latest_tag)
+            )
+            self.btn_update_download.configure(text=tr(self.lang, "btn_download_update"))
+
+    def _on_open_update_url(self):
+        if self._update_info is not None:
+            webbrowser.open(self._update_info.release_url)
+
+    def _dismiss_update_banner(self):
+        self.update_banner.grid_forget()
+        self._update_info = None
+
     def _poll_updates(self):
         try:
             while True:
                 line = self._log_queue.get_nowait()
                 self._log_raw(line)
+        except queue.Empty:
+            pass
+
+        try:
+            while True:
+                info = self._update_queue.get_nowait()
+                self._show_update_banner(info)
         except queue.Empty:
             pass
 
@@ -708,6 +797,7 @@ class AppZeroVPNWindow:
 
         self._render_profiles()
         self._rerender_logs()
+        self._refresh_update_banner_text()
 
     def _refresh_whole_pc_label(self):
         if self.whole_pc_active:
