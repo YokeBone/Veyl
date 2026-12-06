@@ -1,8 +1,10 @@
 import asyncio
+import ipaddress
 import re
 import socket
 import ssl
 import struct
+import time
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -11,6 +13,44 @@ from .tls_splitter import TLS_HANDSHAKE_TYPE, split_tls_record
 
 STRATEGIES = ("sni_split", "multi_record", "hybrid_split")
 DL_URL_RE = re.compile(rb"https://([a-zA-Z0-9.-]+\.(?:discord\.com|discordapp\.net))/")
+
+# Strict allowlist for /__dl__/ TLS 1.3 updater relay (prevents SSRF / open relay)
+RELAY_ALLOWED_SUFFIXES = ("discord.com", "discordapp.net")
+ALLOWED_RELAY_METHODS = {"GET", "HEAD"}
+TLS_SPLIT_DELAY_SEC = 0.005  # 5ms inter-fragment delay prevents OS TCP coalescing
+MAX_CONCURRENT_CONNECTIONS = 256
+MAX_RELAY_BODY_BYTES = 256 * 1024 * 1024  # 256 MB safety cap
+
+
+def is_allowed_relay_host(host: str) -> bool:
+    """Only allow exact discord.com / discordapp.net or their valid subdomains."""
+    try:
+        clean = DoHResolver.validate_hostname(host)
+    except ValueError:
+        return False
+    if DoHResolver._is_ipv4(clean):
+        return False
+    for suffix in RELAY_ALLOWED_SUFFIXES:
+        if clean == suffix or clean.endswith("." + suffix):
+            return True
+    return False
+
+
+def is_blocked_destination_ip(ip_str: str, allow_private_lan: bool = False) -> bool:
+    """Block loopback, link-local (169.254.x.x metadata), unspecified, and multicast IPs."""
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return True
+    if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+        return True
+    if not allow_private_lan and (ip.is_private or ip.is_reserved):
+        return True
+    return False
+
+
+def _has_crlf(value: str) -> bool:
+    return "\r" in value or "\n" in value or "\x00" in value
 
 
 def _set_nodelay(writer: asyncio.StreamWriter):
@@ -49,8 +89,10 @@ def probe_best_strategy(
 
             s = socket.create_connection((ip, 443), timeout=timeout)
             s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            for frame in frames:
+            for idx, frame in enumerate(frames):
                 s.sendall(frame)
+                if idx + 1 < len(frames):
+                    time.sleep(TLS_SPLIT_DELAY_SEC)
             resp = s.recv(512)
             if resp and resp[0] == TLS_HANDSHAKE_TYPE:
                 return strategy
@@ -74,7 +116,17 @@ def _fetch_tls13_split_sync(
     extra_headers: list[tuple[str, str]],
     timeout: float = 15.0,
 ) -> tuple[bytes, bytes]:
+    if method not in ALLOWED_RELAY_METHODS:
+        raise PermissionError(f"Relay method not allowed: {method}")
+    if not is_allowed_relay_host(host):
+        raise PermissionError(f"Relay host not in allowlist: {host}")
+    if _has_crlf(path) or not path.startswith("/"):
+        raise ValueError("Invalid relay request path")
+
     ip = resolver.resolve(host)
+    if is_blocked_destination_ip(ip, allow_private_lan=False):
+        raise PermissionError(f"Blocked non-public relay IP: {ip}")
+
     ctx = ssl.create_default_context()
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
 
@@ -91,8 +143,10 @@ def _fetch_tls13_split_sync(
     try:
         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         s.settimeout(timeout)
-        for frame in frames:
+        for idx, frame in enumerate(frames):
             s.sendall(frame)
+            if idx + 1 < len(frames):
+                time.sleep(TLS_SPLIT_DELAY_SEC)
 
         while True:
             chunk = s.recv(8192)
@@ -118,6 +172,8 @@ def _fetch_tls13_split_sync(
         ]
         skip = {"host", "connection", "accept-encoding", "proxy-connection"}
         for k, v in extra_headers:
+            if _has_crlf(k) or _has_crlf(v):
+                continue
             if k.lower() not in skip:
                 hdr_lines.append(f"{k}: {v}")
         req_bytes = ("\r\n".join(hdr_lines) + "\r\n\r\n").encode("latin1")
@@ -133,6 +189,8 @@ def _fetch_tls13_split_sync(
                 if not data:
                     break
                 plain.extend(data)
+                if len(plain) > MAX_RELAY_BODY_BYTES:
+                    raise OverflowError("Relay response exceeds max size limit")
             except ssl.SSLWantReadError:
                 raw = s.recv(65536)
                 if not raw:
@@ -175,10 +233,10 @@ def _fetch_tls13_split_sync(
 
 class UnifiedZeroVPNProxy:
     """
-    Single-port userspace proxy supporting:
+    Hardened single-port userspace proxy supporting:
       - SOCKS5 (auto-detected when first byte == 0x05)
       - HTTP CONNECT & plain HTTP proxy
-      - Local TLS 1.3 updater relay (/__updates__/ and /__dl__/)
+      - Allowlisted local TLS 1.3 updater relay (/__updates__/ and /__dl__/)
     All outbound connections use encrypted DoH + RFC-compliant TLS Record Splitting.
     """
 
@@ -196,6 +254,7 @@ class UnifiedZeroVPNProxy:
         self.resolver = resolver or DoHResolver()
         self.on_event = on_event
         self._server: asyncio.AbstractServer | None = None
+        self._conn_sem: asyncio.Semaphore | None = None
         self.active_connections = 0
         self.total_connections = 0
 
@@ -207,6 +266,7 @@ class UnifiedZeroVPNProxy:
                 pass
 
     async def start(self) -> int:
+        self._conn_sem = asyncio.Semaphore(MAX_CONCURRENT_CONNECTIONS)
         try:
             self._server = await asyncio.start_server(
                 self._handle_client, self.host, self.port
@@ -267,9 +327,12 @@ class UnifiedZeroVPNProxy:
                 frames = split_tls_record(
                     first, strategy=self.strategy, hint_host=target_host
                 )
-                for frame in frames:
+                for idx, frame in enumerate(frames):
                     r_writer.write(frame)
                     await r_writer.drain()
+                    # Brief yield/delay prevents OS TCP buffer from coalescing split TLS records
+                    if idx + 1 < len(frames):
+                        await asyncio.sleep(TLS_SPLIT_DELAY_SEC)
             else:
                 r_writer.write(first)
                 await r_writer.drain()
@@ -286,10 +349,8 @@ class UnifiedZeroVPNProxy:
     ):
         r_writer: asyncio.StreamWriter | None = None
         try:
-            # First byte (0x05) was already consumed; read nmethods
             nmethods = (await asyncio.wait_for(c_reader.readexactly(1), timeout=5))[0]
             await asyncio.wait_for(c_reader.readexactly(nmethods), timeout=5)
-            # Reply: version 5, no auth (0x00)
             c_writer.write(b"\x05\x00")
             await c_writer.drain()
 
@@ -300,13 +361,13 @@ class UnifiedZeroVPNProxy:
                 await c_writer.drain()
                 return
 
-            if atyp == 1:  # IPv4
+            if atyp == 1:
                 raw_ip = await c_reader.readexactly(4)
                 host = socket.inet_ntoa(raw_ip)
-            elif atyp == 3:  # Domain
+            elif atyp == 3:
                 ln = (await c_reader.readexactly(1))[0]
                 host = (await c_reader.readexactly(ln)).decode("utf-8", errors="ignore")
-            elif atyp == 4:  # IPv6
+            elif atyp == 4:
                 raw_ip = await c_reader.readexactly(16)
                 host = socket.inet_ntop(socket.AF_INET6, raw_ip)
             else:
@@ -315,7 +376,17 @@ class UnifiedZeroVPNProxy:
                 return
 
             port = struct.unpack("!H", await c_reader.readexactly(2))[0]
+            if not (1 <= port <= 65535):
+                c_writer.write(b"\x05\x02\x00\x01\x00\x00\x00\x00\x00\x00")
+                await c_writer.drain()
+                return
+
             ip = await asyncio.to_thread(self.resolver.resolve, host)
+            if is_blocked_destination_ip(ip, allow_private_lan=False):
+                c_writer.write(b"\x05\x02\x00\x01\x00\x00\x00\x00\x00\x00")
+                await c_writer.drain()
+                return
+
             r_reader, r_writer = await asyncio.wait_for(
                 asyncio.open_connection(ip, port), timeout=10
             )
@@ -351,21 +422,31 @@ class UnifiedZeroVPNProxy:
         raw_req: bytes,
         rewrite_manifest_urls: bool,
     ):
+        if method not in ALLOWED_RELAY_METHODS or not is_allowed_relay_host(upstream_host):
+            c_writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            await c_writer.drain()
+            return
+
         extra_headers: list[tuple[str, str]] = []
         for line in raw_req.split(b"\r\n")[1:]:
             if b":" in line:
                 k, v = line.decode("latin1").split(":", 1)
                 extra_headers.append((k.strip(), v.strip()))
 
-        raw_headers, body = await asyncio.to_thread(
-            _fetch_tls13_split_sync,
-            self.resolver,
-            self.strategy,
-            method,
-            upstream_host,
-            upstream_path,
-            extra_headers,
-        )
+        try:
+            raw_headers, body = await asyncio.to_thread(
+                _fetch_tls13_split_sync,
+                self.resolver,
+                self.strategy,
+                method,
+                upstream_host,
+                upstream_path,
+                extra_headers,
+            )
+        except PermissionError:
+            c_writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            await c_writer.drain()
+            return
 
         if rewrite_manifest_urls and body:
             prefix = f"http://{self.host}:{self.port}/__dl__/".encode("ascii")
@@ -409,7 +490,17 @@ class UnifiedZeroVPNProxy:
                 else:
                     host, port = target, 443
 
+                if not (1 <= port <= 65535):
+                    c_writer.write(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                    await c_writer.drain()
+                    return
+
                 ip = await asyncio.to_thread(self.resolver.resolve, host)
+                if is_blocked_destination_ip(ip, allow_private_lan=False):
+                    c_writer.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+                    await c_writer.drain()
+                    return
+
                 r_reader, r_writer = await asyncio.wait_for(
                     asyncio.open_connection(ip, port), timeout=10
                 )
@@ -444,23 +535,33 @@ class UnifiedZeroVPNProxy:
 
             if req_path.startswith("/__dl__/"):
                 rest_path = req_path[len("/__dl__/") :]
-                if "/" in rest_path:
-                    up_host, up_rest = rest_path.split("/", 1)
-                    await self._handle_tls13_relay(
-                        c_writer,
-                        method,
-                        up_host,
-                        "/" + up_rest,
-                        raw,
-                        rewrite_manifest_urls=False,
-                    )
+                if "/" not in rest_path:
+                    c_writer.write(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                    await c_writer.drain()
                     return
+                up_host, up_rest = rest_path.split("/", 1)
+                await self._handle_tls13_relay(
+                    c_writer,
+                    method,
+                    up_host,
+                    "/" + up_rest,
+                    raw,
+                    rewrite_manifest_urls=False,
+                )
+                return
 
             host = u.hostname
             if not host:
                 return
             port = u.port or 80
+            if not (1 <= port <= 65535):
+                return
             ip = await asyncio.to_thread(self.resolver.resolve, host)
+            if is_blocked_destination_ip(ip, allow_private_lan=False):
+                c_writer.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+                await c_writer.drain()
+                return
+
             r_reader, r_writer = await asyncio.wait_for(
                 asyncio.open_connection(ip, port), timeout=10
             )
@@ -492,6 +593,9 @@ class UnifiedZeroVPNProxy:
         self, c_reader: asyncio.StreamReader, c_writer: asyncio.StreamWriter
     ):
         _set_nodelay(c_writer)
+        sem = self._conn_sem
+        if sem is not None:
+            await sem.acquire()
         self.active_connections += 1
         self.total_connections += 1
         try:
@@ -508,3 +612,5 @@ class UnifiedZeroVPNProxy:
                 c_writer.close()
             except Exception:
                 pass
+            if sem is not None:
+                sem.release()

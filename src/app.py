@@ -16,6 +16,7 @@ if __package__ in (None, ""):
     )
     from src.core.doh_resolver import DoHResolver
     from src.core.unified_proxy import UnifiedZeroVPNProxy, probe_best_strategy
+    from src.core.win_system import recover_stale_proxy
     from src.storage.config import load_config
     from src.ui.main_window import AppZeroVPNWindow
 else:
@@ -27,6 +28,7 @@ else:
     )
     from .core.doh_resolver import DoHResolver
     from .core.unified_proxy import UnifiedZeroVPNProxy, probe_best_strategy
+    from .core.win_system import recover_stale_proxy
     from .storage.config import load_config
     from .ui.main_window import AppZeroVPNWindow
 
@@ -87,6 +89,7 @@ def run_headless_launch(profile_id: str):
 
 
 def main():
+    recover_stale_proxy()
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--launch", dest="launch_id", default=None)
     parser.add_argument("--autostart", action="store_true")

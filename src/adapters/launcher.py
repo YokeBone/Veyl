@@ -1,9 +1,24 @@
 import glob
 import json
 import os
+import re
 import subprocess
 
 from ..core.win_system import clean_all_discord_endpoints
+
+SAFE_EXE_NAME_RE = re.compile(r"^[a-zA-Z0-9._ -]+\.exe$", re.IGNORECASE)
+PROTECTED_SYSTEM_EXES = {
+    "csrss.exe",
+    "dwm.exe",
+    "explorer.exe",
+    "lsass.exe",
+    "services.exe",
+    "smss.exe",
+    "svchost.exe",
+    "system.exe",
+    "wininit.exe",
+    "winlogon.exe",
+}
 
 CHROMIUM_MARKERS = (
     "chrome_elf.dll",
@@ -108,10 +123,23 @@ def is_process_running(exe_name: str) -> bool:
         return False
 
 
+def is_safe_kill_target(exe_name: str) -> bool:
+    base = os.path.basename(exe_name).strip()
+    if base != exe_name.strip():
+        return False
+    if not SAFE_EXE_NAME_RE.match(base):
+        return False
+    if base.lower() in PROTECTED_SYSTEM_EXES:
+        return False
+    return True
+
+
 def kill_process(exe_name: str):
+    if not is_safe_kill_target(exe_name):
+        return
     try:
         subprocess.run(
-            ["taskkill", "/F", "/IM", exe_name],
+            ["taskkill", "/F", "/IM", exe_name.strip()],
             creationflags=subprocess.CREATE_NO_WINDOW,
             timeout=5,
             check=False,

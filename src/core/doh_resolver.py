@@ -1,7 +1,9 @@
 import json
+import re
 import socket
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 DEFAULT_FALLBACK_IPS = {
@@ -19,6 +21,8 @@ DOH_ENDPOINTS = (
     ("https://1.1.1.1/dns-query?name={host}&type=A", {"accept": "application/dns-json"}),
     ("https://8.8.8.8/resolve?name={host}&type=A", {"accept": "application/dns-json"}),
 )
+
+VALID_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$")
 
 
 class DoHResolver:
@@ -38,8 +42,21 @@ class DoHResolver:
         except OSError:
             return False
 
+    @staticmethod
+    def validate_hostname(host: str) -> str:
+        if any(c in host for c in ("\r", "\n", "\x00", "\t")):
+            raise ValueError(f"Control characters in hostname: {host!r}")
+        cleaned = host.strip().lower().rstrip(".")
+        if not cleaned or len(cleaned) > 253:
+            raise ValueError(f"Invalid hostname length: {host!r}")
+        if DoHResolver._is_ipv4(cleaned):
+            return cleaned
+        if not VALID_HOST_RE.match(cleaned):
+            raise ValueError(f"Invalid hostname characters: {host!r}")
+        return cleaned
+
     def resolve(self, host: str) -> str:
-        host = host.strip().lower().rstrip(".")
+        host = self.validate_hostname(host)
         if self._is_ipv4(host):
             return host
 
@@ -49,14 +66,17 @@ class DoHResolver:
             if cached and cached[1] > now:
                 return cached[0]
 
+        safe_host = urllib.parse.quote(host, safe="")
         for template, headers in DOH_ENDPOINTS:
             try:
-                req = urllib.request.Request(template.format(host=host), headers=headers)
+                req = urllib.request.Request(template.format(host=safe_host), headers=headers)
                 with self._opener.open(req, timeout=self._timeout) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
+                    data = json.loads(resp.read(65536).decode("utf-8"))
                     for ans in data.get("Answer", []):
                         if ans.get("type") == 1 and ans.get("data"):
-                            ip = ans["data"]
+                            ip = str(ans["data"]).strip()
+                            if not self._is_ipv4(ip):
+                                continue
                             ttl = max(60, min(3600, int(ans.get("TTL", 300))))
                             with self._lock:
                                 self._cache[host] = (ip, time.monotonic() + ttl)

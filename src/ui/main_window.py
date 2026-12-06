@@ -23,6 +23,8 @@ from ..core.win_system import (
     clean_all_discord_endpoints,
     create_desktop_shortcut,
     is_autostart_enabled,
+    recover_stale_proxy,
+    register_shutdown_cleanup,
     reset_system_proxy,
     set_autostart,
     set_system_proxy,
@@ -38,7 +40,7 @@ from ..storage.config import (
 )
 from .animated_switch import AnimatedToggleSwitch
 
-APP_VERSION = "v2.1"
+APP_VERSION = "v2.1.1"
 
 BG = "#0B0F1A"
 SIDEBAR = "#111626"
@@ -70,6 +72,9 @@ class AppZeroVPNWindow:
         self.whole_pc_active = False
         self.active_view = "apps"
 
+        # Crash / unexpected reboot protection: clear any stale 127.0.0.1 proxy lock
+        recover_stale_proxy()
+
         self.resolver = DoHResolver()
         self.strategy = "sni_split"
         self.proxy_port = 0
@@ -94,6 +99,7 @@ class AppZeroVPNWindow:
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         atexit.register(self._safe_emergency_cleanup)
+        register_shutdown_cleanup(self._safe_emergency_cleanup)
 
         if self.cfg.get("whole_pc_enabled") and self.proxy_port:
             self._set_whole_pc(True, sync_switch=True)

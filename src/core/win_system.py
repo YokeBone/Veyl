@@ -1,6 +1,8 @@
 import ctypes
 import json
 import os
+import re
+import socket
 import subprocess
 import sys
 import winreg
@@ -12,6 +14,9 @@ PROXY_BYPASS = "localhost;127.*;10.*;172.16.*;192.168.*;<local>"
 
 INTERNET_OPTION_SETTINGS_CHANGED = 39
 INTERNET_OPTION_REFRESH = 37
+
+SAFE_PROFILE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+_CTRL_HANDLER_REF = None
 
 
 def notify_windows_proxy_changed():
@@ -67,9 +72,67 @@ def reset_system_proxy():
             winreg.HKEY_CURRENT_USER, INET_REG_PATH, 0, winreg.KEY_SET_VALUE
         ) as k:
             winreg.SetValueEx(k, "ProxyEnable", 0, winreg.REG_DWORD, 0)
-            if cur_server.startswith("127.0.0.1:"):
+            if cur_server.lower().startswith(("127.0.0.1:", "localhost:")):
                 winreg.SetValueEx(k, "ProxyServer", 0, winreg.REG_SZ, "")
         notify_windows_proxy_changed()
+    except Exception:
+        pass
+
+
+def _is_local_port_listening(port: int) -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.3)
+            return s.connect_ex(("127.0.0.1", port)) == 0
+    except OSError:
+        return False
+
+
+def recover_stale_proxy() -> bool:
+    """
+    Crash / unexpected reboot protection:
+    If Windows ProxyEnable=1 is stuck pointing at a dead local 127.0.0.1:<port> proxy,
+    disable and clear it immediately so the user is never left without internet.
+    Returns True if a stale proxy entry was detected and cleaned.
+    """
+    enable, server, _ = get_system_proxy()
+    if enable != 1 or not server:
+        return False
+
+    low = server.strip().lower()
+    if not low.startswith(("127.0.0.1:", "localhost:")):
+        return False
+
+    try:
+        port_str = low.rsplit(":", 1)[1].split(";", 1)[0]
+        port = int(port_str)
+    except (ValueError, IndexError):
+        reset_system_proxy()
+        return True
+
+    if not _is_local_port_listening(port):
+        reset_system_proxy()
+        return True
+    return False
+
+
+def register_shutdown_cleanup(callback):
+    """Ensure Windows logoff/shutdown cleanly invokes proxy cleanup."""
+    global _CTRL_HANDLER_REF
+    try:
+        handler_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_uint)
+
+        def _handler(ctrl_type: int) -> bool:
+            # CTRL_C(0), CTRL_BREAK(1), CTRL_CLOSE(2), CTRL_LOGOFF(5), CTRL_SHUTDOWN(6)
+            if ctrl_type in (0, 1, 2, 5, 6):
+                try:
+                    callback()
+                except Exception:
+                    pass
+            return False
+
+        _CTRL_HANDLER_REF = handler_type(_handler)
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(_CTRL_HANDLER_REF, True)
     except Exception:
         pass
 
@@ -128,7 +191,13 @@ def clean_all_discord_endpoints():
 
 
 def create_desktop_shortcut(profile_id: str, app_name: str, target_exe: str) -> str:
-    """Create a 1-click Desktop .lnk shortcut with the selected app's own icon."""
+    """
+    Create a 1-click Desktop .lnk shortcut safely using environment variables
+    (zero string interpolation -> immune to single quotes and PowerShell injection).
+    """
+    if not SAFE_PROFILE_ID_RE.match(profile_id):
+        raise ValueError(f"Invalid profile_id: {profile_id!r}")
+
     desktop = os.path.join(os.environ.get("USERPROFILE", ""), "OneDrive", "Desktop")
     if not os.path.isdir(desktop):
         desktop = os.path.join(os.environ.get("USERPROFILE", ""), "Desktop")
@@ -145,16 +214,23 @@ def create_desktop_shortcut(profile_id: str, app_name: str, target_exe: str) -> 
         app_py = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app.py"))
         args = f'"{app_py}" --launch "{profile_id}"'
 
+    env = os.environ.copy()
+    env["VEYL_LNK_PATH"] = lnk_path
+    env["VEYL_TARGET"] = launcher
+    env["VEYL_ARGS"] = args
+    env["VEYL_ICON"] = f"{target_exe},0"
+
     ps_script = (
         "$ws = New-Object -ComObject WScript.Shell; "
-        f"$sc = $ws.CreateShortcut('{lnk_path}'); "
-        f"$sc.TargetPath = '{launcher}'; "
-        f"$sc.Arguments = '{args}'; "
-        f"$sc.IconLocation = '{target_exe},0'; "
+        "$sc = $ws.CreateShortcut($env:VEYL_LNK_PATH); "
+        "$sc.TargetPath = $env:VEYL_TARGET; "
+        "$sc.Arguments = $env:VEYL_ARGS; "
+        "$sc.IconLocation = $env:VEYL_ICON; "
         "$sc.Save()"
     )
     subprocess.run(
         ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+        env=env,
         creationflags=subprocess.CREATE_NO_WINDOW,
         check=False,
         timeout=10,
