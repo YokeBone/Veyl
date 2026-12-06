@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Zero-VPN, Zero-Driver, Zero-Admin DPI Bypass &amp; Per-App Launcher for Windows</strong><br/>
-  <em>VPN'siz, Sürücüsüz ve Yönetici İzni Gerektirmeyen DPI Aşma ve Uygulama Başlatıcısı (Discord Türkiye / Superonline / TTNET Uyumlu)</em>
+  <em>VPN'siz, Sürücüsüz ve Yönetici İzni Gerektirmeyen DPI Aşma ve Uygulama Başlatıcısı (Discord &amp; Genel Kullanım)</em>
 </p>
 
 <p align="center">
@@ -77,7 +77,7 @@ python -m unittest discover -s tests -v
 ## 🇹🇷 Türkçe
 
 ### Veyl Nedir?
-**Veyl**, Türkiye'deki ISS'lerin (özellikle **Superonline, Türk Telekom, Vodafone** vb.) uyguladığı **DNS ve DPI engellerini** aşmak için geliştirilmiş; **VPN, Cloudflare WARP, çekirdek sürücüsü (WinDivert / WireSock) ve Yönetici (Admin) izni gerektirmeyen** açık kaynaklı bir Windows uygulamasıdır.
+**Veyl**, sıkı **DNS ve DPI filtrelemesi** uygulanan ağlarda bağlantı sorunlarını aşmak için geliştirilmiş; **VPN, Cloudflare WARP, çekirdek sürücüsü (WinDivert / WireSock) ve Yönetici (Admin) izni gerektirmeyen** açık kaynaklı bir Windows uygulamasıdır.
 
 Kendi ev internetini ve kendi IP adresini kullandığı için:
 - **Oyunlarda ping artışı ve hız düşüşü olmaz**
