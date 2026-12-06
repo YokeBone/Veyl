@@ -10,3 +10,5 @@ releases/
 *.exe
 *.log
 .pytest_cache/
+.build/
+macos/dist/
