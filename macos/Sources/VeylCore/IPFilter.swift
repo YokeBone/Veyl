@@ -13,7 +13,8 @@ public enum IPFilter {
     }
 
     public static func validateHostname(_ host: String) throws -> String {
-        if host.contains("\r") || host.contains("\n") || host.contains("\0") || host.contains("\t") {
+        // Unicode scalars: Swift treats "\r\n" as one Character, so contains("\r") misses CRLF.
+        if host.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
             throw NSError(domain: "Veyl.IPFilter", code: 1, userInfo: [NSLocalizedDescriptionKey: "Control characters in hostname"])
         }
         var cleaned = host.trimmingCharacters(in: .whitespaces).lowercased()
